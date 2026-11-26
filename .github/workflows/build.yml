@@ -1,0 +1,45 @@
+name: Build apps
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # Mac runners cost 10x the free minutes: build the Mac app only when
+        # started by hand (Actions tab > Build apps > Run workflow).
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["windows-latest", "macos-latest"]') || fromJSON('["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller pytest
+      - run: python -m pytest -q tests
+      - run: pyinstaller --noconfirm keyshare.spec
+
+      - name: Self-test Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process dist\Keyshare.exe -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Self-test and zip Mac app
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: |
+          dist/Keyshare.app/Contents/MacOS/Keyshare --selftest
+          cd dist && ditto -c -k --keepParent Keyshare.app Keyshare-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keyshare-${{ runner.os }}
+          path: |
+            dist/Keyshare.exe
+            dist/Keyshare-mac.zip
